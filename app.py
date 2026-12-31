@@ -90,16 +90,16 @@ def list_hindi_voices(category: str = "all") -> list[str]:
 @mcp.tool()
 async def generate_hindi_voice(text: str, voice_name: str = "Aarohi - Hindi Female (Soft & Natural)", expression: str = "Neutral") -> dict:
     """Generate crystal-clear unlimited Hindi voiceover and return direct download URL."""
-    space_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", os.environ.get("SPACE_HOST", "localhost:7860"))
-    protocol = "https" if ("onrender.com" in space_host or "hf.space" in space_host) else "http"
+    space_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "localhost:7860")
+    protocol = "https" if "onrender.com" in space_host else "http"
     audio_path = await synthesize_clean_audio(text, voice_name, expression)
     return {"status": "success", "voice_used": voice_name, "download_mp3_url": f"{protocol}://{space_host}{audio_path}"}
 
 @mcp.tool()
 async def auto_create_hindi_voice_video(text: str, voice_name: str = "Aarohi - Hindi Female (Soft & Natural)", expression: str = "Happy / Cheerful") -> dict:
     """Automatically generate Hindi voiceover AND attach it into a ready-to-use MP4 video."""
-    space_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", os.environ.get("SPACE_HOST", "localhost:7860"))
-    protocol = "https" if ("onrender.com" in space_host or "hf.space" in space_host) else "http"
+    space_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "localhost:7860")
+    protocol = "https" if "onrender.com" in space_host else "http"
     audio_path = await synthesize_clean_audio(text, voice_name, expression)
     video_path = create_video_from_audio(audio_path)
     return {"status": "success", "voice_used": voice_name, "download_mp3_url": f"{protocol}://{space_host}{audio_path}", "download_mp4_video_url": f"{protocol}://{space_host}{video_path}"}
@@ -135,21 +135,14 @@ async def api_generate(
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
     host = request.headers.get("host", "https://onrender.com")
-    proto = "https" if ("onrender.com" in host or "hf.space" in host) else "http"
+    proto = "https" if "onrender.com" in host else "http"
     mcp_url = f"{proto}://{host}/mcp/sse"
-    html = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Hindi AI Voice & Video Studio</title>
-<script src="https://tailwindcss.com"></script>
-</head>
-<body class="bg-slate-950 text-white min-h-screen p-6 font-sans">
-<div class="max-w-4xl mx-auto space-y-6">
-  <div class="flex flex-wrap justify-between items-center bg-slate-900 p-5 rounded-2xl border border-slate-800">
-    <div>
-      <h1 class="text-2xl font-bold text-indigo-400">Hindi AI Voice & Video Studio</h1>
-      <p class="text-xs text-slate-400">100% Free Unlimited • 200 Custom Hindi Voices • Auto Video Maker</p>
-    </div>
-    <div class="bg-slate-950 p-3 rounded-xl border border-emerald-500/40 text-xs">
-      <div class="text-emerald-400 font-semibold mb-1">Claude Live MCP URL:</div>
+    page = [
+        '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">',
+        '<title>Hindi AI Voice & Video Studio</title><script src="https://tailwindcss.com"></script></head>',
+        '<body class="bg-slate-950 text-white min-h-screen p-6 font-sans"><div class="max-w-4xl mx-auto space-y-6">',
+        '<div class="flex flex-wrap justify-between items-center bg-slate-900 p-5 rounded-2xl border border-slate-800">',
+        '<div><h1 class="text-2xl font-bold text-indigo-400">Hindi AI Voice & Video Studio</h1>',
+        '<p class="text-xs text-slate-400">100% Free Unlimited • 200 Custom Hindi Voices • Auto Video Maker</p></div>',
+        '<div class="bg-slate-950 p-3 rounded-xl border border-emerald-500/40 text-xs">',
+        '<div class="text-emerald-400 font-semibold mb-1">Claude Live MCP URL:</div>',
