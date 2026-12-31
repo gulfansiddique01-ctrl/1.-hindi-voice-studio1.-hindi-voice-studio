@@ -3,6 +3,7 @@ import uuid
 import subprocess
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
 import edge_tts
 from mcp.server.fastmcp import FastMCP
 
@@ -13,9 +14,19 @@ os.makedirs(AUDIO_DIR, exist_ok=True)
 os.makedirs(VIDEO_DIR, exist_ok=True)
 
 app = FastAPI(title="Hindi AI Voice & Video Studio")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["Mcp-Session-Id"],
+)
+
 app.mount("/media", StaticFiles(directory=os.path.join(BASE_DIR, "media")), name="media")
 
-mcp = FastMCP("HindiVoiceVideoStudio")
+mcp = FastMCP("HindiVoiceVideoStudio", stateless_http=True)
 
 FEMALE_NAMES = ["Aarohi","Kavya","Ananya","Diya","Meera","Riya","Priya","Neha","Sneha","Pooja","Nandini","Isha","Tanvi","Shreya","Aditi","Kriti","Nisha","Swati","Anjali","Divya","Sonia","Komal","Simran","Trisha","Manya","Vani","Tara","Kiara","Avni","Suhani","Palak","Radha","Gauri","Sita","Maya","Roshni","Jyoti","Bhavna","Sakshi","Pallavi","Ritika","Garima","Payal","Charu","Barkha","Kiran","Megha","Sonal","Deepika","Alia"]
 MALE_NAMES = ["Aarav","Kabir","Vikram","Rohan","Arjun","Dev","Siddharth","Aditya","Rahul","Karan","Aman","Varun","Nikhil","Vishal","Akash","Manish","Rajesh","Suresh","Deepak","Gaurav","Harsh","Yash","Pranav","Abhishek","Kartik","Mayank","Tushar","Sumit","Amit","Mohit","Ankit","Sahil","Kunal","Tarun","Pankaj","Neeraj","Dinesh","Rakesh","Manoj","Sanjay","Vikas","Ajay","Vijay","Ravi","Ashish","Naveen","Piyush","Sagar","Hemant","Lakshay"]
@@ -88,28 +99,26 @@ def list_hindi_voices(category: str = "all") -> list[str]:
 @mcp.tool()
 async def generate_hindi_voice(text: str, voice_name: str = "Aarohi - Hindi Female (Soft & Natural)", expression: str = "Neutral") -> dict:
     """Generate crystal-clear unlimited Hindi voiceover and return direct download URL."""
-    space_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "localhost:8000")
-    protocol = "https" if "onrender.com" in space_host else "http"
+    space_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "https://onrender.com")
     audio_path = await synthesize_clean_audio(text, voice_name, expression)
-    return {"status": "success", "voice_used": voice_name, "download_mp3_url": f"{protocol}://{space_host}{audio_path}"}
+    return {"status": "success", "voice_used": voice_name, "download_mp3_url": f"https://{space_host}{audio_path}"}
 
 @mcp.tool()
 async def auto_create_hindi_voice_video(text: str, voice_name: str = "Aarohi - Hindi Female (Soft & Natural)", expression: str = "Happy / Cheerful") -> dict:
     """Automatically generate Hindi voiceover AND attach it into a ready-to-use MP4 video."""
-    space_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "localhost:8000")
-    protocol = "https" if "onrender.com" in space_host else "http"
+    space_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "https://onrender.com")
     audio_path = await synthesize_clean_audio(text, voice_name, expression)
     video_path = create_video_from_audio(audio_path)
-    return {"status": "success", "voice_used": voice_name, "download_mp3_url": f"{protocol}://{space_host}{audio_path}", "download_mp4_video_url": f"{protocol}://{space_host}{video_path}"}
+    return {"status": "success", "voice_used": voice_name, "download_mp3_url": f"https://{space_host}{audio_path}", "download_mp4_video_url": f"https://{space_host}{video_path}"}
 
-app.mount("/mcp", mcp.sse_app())
+app.mount("/mcp", mcp.streamable_http_app())
+app.mount("/sse", mcp.sse_app())
 
 @app.get("/")
 def home(request: Request):
     host = request.headers.get("host", "https://onrender.com")
-    proto = "https" if "onrender.com" in host else "http"
     return {
         "status": "LIVE & RUNNING",
         "total_hindi_voices": len(CUSTOM_HINDI_VOICES),
-        "claude_mcp_url": f"{proto}://{host}/mcp/sse"
+        "claude_mcp_url": f"https://{host}/mcp"
     }
