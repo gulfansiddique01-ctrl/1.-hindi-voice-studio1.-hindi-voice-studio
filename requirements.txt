@@ -1,5 +1,5 @@
 fastapi
 uvicorn
 edge-tts
-fastmcp
+mcp<2
 python-multipart
