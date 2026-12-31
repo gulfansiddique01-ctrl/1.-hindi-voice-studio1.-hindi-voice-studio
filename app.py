@@ -1,11 +1,13 @@
 import os
 import uuid
+import contextlib
 import subprocess
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import edge_tts
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 AUDIO_DIR = os.path.join(BASE_DIR, "media", "audio")
@@ -13,20 +15,11 @@ VIDEO_DIR = os.path.join(BASE_DIR, "media", "videos")
 os.makedirs(AUDIO_DIR, exist_ok=True)
 os.makedirs(VIDEO_DIR, exist_ok=True)
 
-app = FastAPI(title="Hindi AI Voice & Video Studio")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["Mcp-Session-Id"],
+mcp = FastMCP(
+    "HindiVoiceVideoStudio",
+    stateless_http=True,
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False)
 )
-
-app.mount("/media", StaticFiles(directory=os.path.join(BASE_DIR, "media")), name="media")
-
-mcp = FastMCP("HindiVoiceVideoStudio", stateless_http=True)
 
 FEMALE_NAMES = ["Aarohi","Kavya","Ananya","Diya","Meera","Riya","Priya","Neha","Sneha","Pooja","Nandini","Isha","Tanvi","Shreya","Aditi","Kriti","Nisha","Swati","Anjali","Divya","Sonia","Komal","Simran","Trisha","Manya","Vani","Tara","Kiara","Avni","Suhani","Palak","Radha","Gauri","Sita","Maya","Roshni","Jyoti","Bhavna","Sakshi","Pallavi","Ritika","Garima","Payal","Charu","Barkha","Kiran","Megha","Sonal","Deepika","Alia"]
 MALE_NAMES = ["Aarav","Kabir","Vikram","Rohan","Arjun","Dev","Siddharth","Aditya","Rahul","Karan","Aman","Varun","Nikhil","Vishal","Akash","Manish","Rajesh","Suresh","Deepak","Gaurav","Harsh","Yash","Pranav","Abhishek","Kartik","Mayank","Tushar","Sumit","Amit","Mohit","Ankit","Sahil","Kunal","Tarun","Pankaj","Neeraj","Dinesh","Rakesh","Manoj","Sanjay","Vikas","Ajay","Vijay","Ravi","Ashish","Naveen","Piyush","Sagar","Hemant","Lakshay"]
@@ -111,8 +104,25 @@ async def auto_create_hindi_voice_video(text: str, voice_name: str = "Aarohi - H
     video_path = create_video_from_audio(audio_path)
     return {"status": "success", "voice_used": voice_name, "download_mp3_url": f"https://{space_host}{audio_path}", "download_mp4_video_url": f"https://{space_host}{video_path}"}
 
-app.mount("/mcp", mcp.streamable_http_app())
-app.mount("/sse", mcp.sse_app())
+mcp_http = mcp.streamable_http_app()
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with mcp.session_manager.run():
+        yield
+
+app = FastAPI(title="Hindi AI Voice & Video Studio", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["Mcp-Session-Id"],
+)
+
+app.mount("/media", StaticFiles(directory=os.path.join(BASE_DIR, "media")), name="media")
 
 @app.get("/")
 def home(request: Request):
@@ -122,3 +132,5 @@ def home(request: Request):
         "total_hindi_voices": len(CUSTOM_HINDI_VOICES),
         "claude_mcp_url": f"https://{host}/mcp"
     }
+
+app.mount("/", mcp_http)
