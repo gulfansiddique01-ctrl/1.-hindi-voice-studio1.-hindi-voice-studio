@@ -1,5 +1,5 @@
 import os, uuid, asyncio, base64, wave, contextlib, subprocess, urllib.request, urllib.error, json, edge_tts
-from fastapi import FastAPI
+from fastapi import FastAPI, Body
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -70,12 +70,12 @@ async def make_audio(text: str, vname: str, style: str = "", strict: bool = True
             except urllib.error.HTTPError as he:
                 err = f"HTTP {he.code}: {he.read().decode('utf-8', errors='ignore')[:150]}"
                 if he.code in (429, 500, 503) and attempt < 2:
-                    await asyncio.sleep(6 * (attempt + 1)); continue
+                    await asyncio.sleep(5 * (attempt + 1)); continue
                 break
             except Exception as e:
                 err = str(e)[:150]
                 if attempt < 2:
-                    await asyncio.sleep(4); continue
+                    await asyncio.sleep(3); continue
                 break
     else:
         err = "GEMINI_API_KEY missing in Render Environment"
@@ -118,13 +118,21 @@ app = FastAPI(title="Gemini Expressive Hindi Voice Studio", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["Mcp-Session-Id"])
 
 def home():
-    return {"status": "LIVE - STRICT CHARLIE EDITION v5", "gemini_engine_active": bool(os.environ.get("GEMINI_API_KEY", "").strip()), "voices": list(VOICES.keys())}
+    return {"status": "LIVE - WEB APP + MCP STUDIO v6", "gemini_engine_active": bool(os.environ.get("GEMINI_API_KEY", "").strip()), "voices": list(VOICES.keys())}
 
 def dl(folder: str, filename: str):
     return FileResponse(path=os.path.join(BASE_DIR, "media", folder, filename), filename=filename, media_type="application/octet-stream")
 
+async def api_tts(data: dict = Body(...)):
+    txt = data.get("text", "Namaste")
+    vname = data.get("voice", "Charlie")
+    h, (mname, _), s = get_host(), pick_voice(vname), chr(47)
+    fn, eng = await make_audio(txt, mname, "", False)
+    return {"status": "success", "engine": eng, "voice": mname, "audio_url": "https:" + s + s + h + s + "media" + s + "audio" + s + fn}
+
 s = chr(47)
 app.add_api_route(s, home, methods=["GET"])
+app.add_api_route(s + "api" + s + "tts", api_tts, methods=["POST"])
 app.add_api_route(s + "dl" + s + "{folder}" + s + "{filename}", dl, methods=["GET"])
 app.mount(s + "media", StaticFiles(directory=os.path.join(BASE_DIR, "media")), name="media")
 app.mount(s, mcp_http)
