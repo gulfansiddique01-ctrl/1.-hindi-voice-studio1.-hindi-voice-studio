@@ -39,20 +39,30 @@ def concat_mp3(mp3_list: list[str], final_mp3: str):
     for p in mp3_list:
         if os.path.exists(p): os.remove(p)
 
-def get_gemini_url(key: str) -> str:
+def try_all_endpoints(payload: dict, key: str) -> bytes:
     s = chr(47)
-    if key.startswith("AQ."):
-        host = "aiplatform" + "." + "googleapis.com"
-        path = s + "v1beta1" + s + "publishers" + s + "google" + s + "models" + s + "gemini-2.5-flash-preview-tts:generateContent?key=" + key
-    else:
-        host = "generativelanguage" + "." + "googleapis.com"
-        path = s + "v1beta" + s + "models" + s + "gemini-2.5-flash-preview-tts:generateContent?key=" + key
-    return "https:" + s + s + host + path
-
-def call_gemini(url: str, payload: dict) -> bytes:
-    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=28) as resp:
-        return base64.b64decode(json.loads(resp.read().decode("utf-8"))["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+    ai_h = "aiplatform" + "." + "googleapis.com"
+    gl_h = "generativelanguage" + "." + "googleapis.com"
+    targets = [
+        ("https:" + s + s + ai_h + s + "v1beta1" + s + "publishers" + s + "google" + s + "models" + s + "gemini-2.5-flash-tts:generateContent?key=" + key, {"Content-Type": "application/json"}),
+        ("https:" + s + s + ai_h + s + "v1beta1" + s + "publishers" + s + "google" + s + "models" + s + "gemini-2.5-flash-preview-tts:generateContent?key=" + key, {"Content-Type": "application/json"}),
+        ("https:" + s + s + gl_h + s + "v1beta" + s + "models" + s + "gemini-2.5-flash-preview-tts:generateContent", {"Content-Type": "application/json", "x-goog-api-key": key}),
+        ("https:" + s + s + gl_h + s + "v1beta" + s + "models" + s + "gemini-2.5-flash-tts:generateContent", {"Content-Type": "application/json", "x-goog-api-key": key}),
+    ]
+    last_e = "No response"
+    for url, hdrs in targets:
+        try:
+            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=hdrs)
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                return base64.b64decode(json.loads(resp.read().decode("utf-8"))["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+        except urllib.error.HTTPError as he:
+            msg = he.read().decode("utf-8", errors="ignore")[:180]
+            last_e = f"HTTP {he.code}: {msg}"
+            continue
+        except Exception as e:
+            last_e = str(e)[:150]
+            continue
+    raise RuntimeError(last_e)
 
 async def make_audio(text: str, vname: str, style: str = "", strict: bool = True):
     mname, v = pick_voice(vname)
@@ -70,16 +80,14 @@ async def make_audio(text: str, vname: str, style: str = "", strict: bool = True
         payload = {"contents": [{"role": "user", "parts": [{"text": f"Perform this Hindi/Hinglish script like a real human voice actor with {act}. Put real life, emotion, and energy into every word:\n\n{ch}"}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": v["gemini"]}}}}}
         for k in keys:
             try:
-                pcm = await asyncio.to_thread(call_gemini, get_gemini_url(k), payload)
+                pcm = await asyncio.to_thread(try_all_endpoints, payload, k)
                 pcm_to_mp3(pcm, out_mp3)
                 if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 1000:
                     ok = True; break
-            except urllib.error.HTTPError as he:
-                last_err = f"HTTP {he.code}"; continue
             except Exception as e:
-                last_err = str(e)[:100]; continue
+                last_err = str(e)[:220]; continue
         if not ok:
-            raise RuntimeError(f"Gemini key error ({last_err}) — blocked backup voice so Charlie never changes.")
+            raise RuntimeError(f"Blocked Edge backup so Charlie never changes. Google exact detail: {last_err}")
         parts.append(out_mp3)
     final_fn = f"v_{uuid.uuid4().hex[:8]}.mp3"
     concat_mp3(parts, os.path.join(AUDIO_DIR, final_fn))
@@ -89,4 +97,3 @@ def make_video(afn: str) -> str:
     vid = f"vid_{uuid.uuid4().hex[:8]}.mp4"
     subprocess.run(["ffmpeg", "-y", "-i", os.path.join(AUDIO_DIR, afn), "-filter_complex", "[0:a]showwaves=s=1280x720:mode=cline:colors=0x38bdf8|0x818cf8:rate=30,format=yuv420p[v]", "-map", "[v]", "-map", "0:a", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-b:a", "192k", os.path.join(VIDEO_DIR, vid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return vid
-
