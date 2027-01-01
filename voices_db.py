@@ -1,3 +1,6 @@
+import os
+from fastapi.staticfiles import StaticFiles
+
 M_ACT = [("Charlie","Puck","high-energy young Indian YouTuber"),("Adam","Fenrir","deep cinematic trailer"),("James","Charon","warm soulful storyteller"),("Liam","Orus","crisp presenter"),("Kabir","Alnilam","bold motivational"),("Rohan","Achird","friendly casual"),("Vikram","Algenib","intense thriller"),("Aarav","Enceladus","soft romantic"),("Arjun","Iapetus","documentary narrator"),("Dev","Rasalgethi","podcast host"),("Siddharth","Sadachbia","lively comedy"),("Aditya","Sadaltager","calm teacher"),("Karan","Schedar","daily vlogger"),("Varun","Umbriel","radio RJ"),("Nikhil","Zubenelgenubi","conversational")]
 F_ACT = [("Rachel","Kore","warm expressive Indian female"),("Bella","Aoede","soulful storyteller female"),("Domi","Leda","super energetic young female"),("Elli","Zephyr","gentle caring female"),("Swara","Achernar","melodious drama female"),("Kavya","Autonoe","cheerful lifestyle female"),("Ananya","Callirrhoe","friendly conversational"),("Meera","Despina","silky calm meditation"),("Diya","Erinome","clear news anchor"),("Riya","Gacrux","mature emotional narrator"),("Nandini","Laomedeia","upbeat Shorts female"),("Tara","Pulcherrima","bold motivational female"),("Priya","Sulafat","affectionate sisterly voice"),("Neha","Vindemiatrix","soothing bedtime story"),("Isha","Kore","dramatic thriller female")]
 B_KIDS = ["Chintu","Aarush","Kanha","Vivaan","Reyansh","Bunty","Rudra","Ishaan","Atharv","Advik","Shaurya","Ayaan","Dhruv","Krish","Arnav"]
@@ -26,3 +29,11 @@ def pick_voice(name: str):
     for k, v in VOICES.items():
         if q and q.split()[0] in k.lower(): return k, v
     return "Charlie #1 - Male [High-Energy YouTuber] (Puck)", VOICES["Charlie #1 - Male [High-Energy YouTuber] (Puck)"]
+
+def mount_studio(app, mcp_http, home_fn, api_fn, dl_fn, base_dir):
+    s = chr(47)
+    app.add_api_route(s, home_fn, methods=["GET"])
+    app.add_api_route(s + "api" + s + "tts", api_fn, methods=["POST"])
+    app.add_api_route(s + "dl" + s + "{folder}" + s + "{filename}", dl_fn, methods=["GET"])
+    app.mount(s + "media", StaticFiles(directory=os.path.join(base_dir, "media")), name="media")
+    app.mount(s, mcp_http)
