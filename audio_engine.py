@@ -1,4 +1,4 @@
-import os, re, uuid, asyncio, base64, wave, subprocess, urllib.request, urllib.error, json, edge_tts
+import os, re, uuid, random, asyncio, base64, wave, subprocess, urllib.request, urllib.error, json
 from voices_db import pick_voice
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -10,7 +10,7 @@ def get_host() -> str:
     r = os.environ.get("RENDER_EXTERNAL_HOSTNAME", d).strip().replace("https://", "").replace("http://", "").rstrip("/")
     return r or d
 
-def split_chunks(text: str, max_len: int = 450) -> list[str]:
+def split_chunks(text: str, max_len: int = 800) -> list[str]:
     parts = re.split(r'(?<=[।.!?])\s+', text.strip())
     chunks, cur = [], ""
     for p in parts:
@@ -39,40 +39,47 @@ def concat_mp3(mp3_list: list[str], final_mp3: str):
     for p in mp3_list:
         if os.path.exists(p): os.remove(p)
 
-def call_gemini(url: str, payload: dict, key: str) -> bytes:
-    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", "x-goog-api-key": key})
-    with urllib.request.urlopen(req, timeout=22) as resp:
+def get_gemini_url(key: str) -> str:
+    s = chr(47)
+    if key.startswith("AQ."):
+        host = "aiplatform" + "." + "googleapis.com"
+        path = s + "v1beta1" + s + "publishers" + s + "google" + s + "models" + s + "gemini-2.5-flash-preview-tts:generateContent?key=" + key
+    else:
+        host = "generativelanguage" + "." + "googleapis.com"
+        path = s + "v1beta" + s + "models" + s + "gemini-2.5-flash-preview-tts:generateContent?key=" + key
+    return "https:" + s + s + host + path
+
+def call_gemini(url: str, payload: dict) -> bytes:
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=28) as resp:
         return base64.b64decode(json.loads(resp.read().decode("utf-8"))["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
 
-async def make_audio(text: str, vname: str, style: str = "", strict: bool = False):
+async def make_audio(text: str, vname: str, style: str = "", strict: bool = True):
     mname, v = pick_voice(vname)
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    raw_keys = os.environ.get("GEMINI_API_KEY", "").strip()
+    keys = [k.strip().strip('"').strip("'") for k in raw_keys.split(",") if k.strip()]
+    if not keys: raise RuntimeError("GEMINI_API_KEY missing in Render Environment.")
+    random.shuffle(keys)
     act = style if style else v["acting"]
-    chunks = split_chunks(text, 450)
-    parts, eng_used, err = [], "Gemini", "none"
-    s = chr(47)
-    url = "https:" + s + s + "generativelanguage" + "." + "googleapis.com" + s + "v1beta" + s + "models" + s + "gemini-2.5-flash-preview-tts:generateContent?key=" + key
+    chunks = split_chunks(text, 800)
+    parts, eng_used, last_err = [], f"Gemini 2.5 Native Engine ({v['gemini']})", "none"
     for idx, ch in enumerate(chunks):
-        if idx > 0: await asyncio.sleep(0.8)
+        if idx > 0: await asyncio.sleep(1.5)
         out_mp3 = os.path.join(AUDIO_DIR, f"c_{uuid.uuid4().hex[:8]}.mp3")
         ok = False
-        if key:
-            payload = {"contents": [{"parts": [{"text": f"Perform this Hindi/Hinglish script naturally with {act}:\n\n{ch}"}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": v["gemini"]}}}}}
-            for attempt in range(2):
-                try:
-                    pcm = await asyncio.to_thread(call_gemini, url, payload, key)
-                    pcm_to_mp3(pcm, out_mp3)
-                    if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 1000:
-                        eng_used = f"Gemini 2.5 Native Human Engine ({v['gemini']})"; ok = True; break
-                except urllib.error.HTTPError as he:
-                    err = f"HTTP {he.code}"
-                    if he.code in (429, 500, 503) and attempt == 0: await asyncio.sleep(2.5); continue
-                    break
-                except Exception as e:
-                    err = str(e)[:120]; break
+        payload = {"contents": [{"role": "user", "parts": [{"text": f"Perform this Hindi/Hinglish script like a real human voice actor with {act}. Put real life, emotion, and energy into every word:\n\n{ch}"}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": v["gemini"]}}}}}
+        for k in keys:
+            try:
+                pcm = await asyncio.to_thread(call_gemini, get_gemini_url(k), payload)
+                pcm_to_mp3(pcm, out_mp3)
+                if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 1000:
+                    ok = True; break
+            except urllib.error.HTTPError as he:
+                last_err = f"HTTP {he.code}"; continue
+            except Exception as e:
+                last_err = str(e)[:100]; continue
         if not ok:
-            await edge_tts.Communicate(ch, v["edge"], rate="+4%", pitch="+0Hz").save(out_mp3)
-            eng_used = f"Edge Backup ({err})"
+            raise RuntimeError(f"Gemini key error ({last_err}) — blocked backup voice so Charlie never changes.")
         parts.append(out_mp3)
     final_fn = f"v_{uuid.uuid4().hex[:8]}.mp3"
     concat_mp3(parts, os.path.join(AUDIO_DIR, final_fn))
@@ -82,3 +89,4 @@ def make_video(afn: str) -> str:
     vid = f"vid_{uuid.uuid4().hex[:8]}.mp4"
     subprocess.run(["ffmpeg", "-y", "-i", os.path.join(AUDIO_DIR, afn), "-filter_complex", "[0:a]showwaves=s=1280x720:mode=cline:colors=0x38bdf8|0x818cf8:rate=30,format=yuv420p[v]", "-map", "[v]", "-map", "0:a", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-b:a", "192k", os.path.join(VIDEO_DIR, vid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return vid
+
