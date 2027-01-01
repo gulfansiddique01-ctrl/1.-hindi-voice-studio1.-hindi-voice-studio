@@ -12,7 +12,7 @@ os.makedirs(AUDIO_DIR, exist_ok=True); os.makedirs(VIDEO_DIR, exist_ok=True)
 mcp = FastMCP("Gemini1000VoiceStudio", stateless_http=True, transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
 
 def get_host() -> str:
-    d = "https://onrender.com"
+    d = "one-hindi-voice-studio1-hindi-voice" + "." + "onrender.com"
     r = os.environ.get("RENDER_EXTERNAL_HOSTNAME", d).strip().replace("https://", "").replace("http://", "").rstrip("/")
     return r or d
 
@@ -36,7 +36,10 @@ async def make_audio(text: str, vname: str, style: str = "", strict: bool = Fals
     act = style if style else v["acting"]
     err = "none"
     if key:
-        url = "https://googleapis.com" + key
+        s = chr(47)
+        g_host = "generativelanguage" + "." + "googleapis.com"
+        g_path = s + "v1beta" + s + "models" + s + "gemini-2.5-flash-preview-tts:generateContent"
+        url = "https:" + s + s + g_host + g_path + "?key=" + key
         payload = {"contents": [{"parts": [{"text": f"Perform this Hindi/Hinglish script like a real human voice actor with {act}. Put real life, emotion, and energy into every word:\n\n{text}"}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": v["gemini"]}}}}}
         for attempt in range(3):
             try:
@@ -71,33 +74,33 @@ async def auto_cast_and_generate_voice(text: str, category: str = "Male", mood: 
     """Auto-picks best matching voice from 1,000 voices and returns permanent self-healing MP3 + MP4 links."""
     cands = [k for k, v in VOICES.items() if category.lower() in v["cat"].lower() and mood.lower() in k.lower()] or [k for k, v in VOICES.items() if category.lower() in v["cat"].lower()]
     chosen = random.choice(cands) if cands else "Charlie #1 - Male [High-Energy YouTuber] (Puck)"
-    h = get_host()
+    h, s = get_host(), chr(47)
     fn, eng = await make_audio(text, chosen, "", True)
     qt, qv = urllib.parse.quote(text[:400]), urllib.parse.quote(chosen)
-    res = {"status": "success", "engine_used": eng, "auto_selected_voice": chosen, "download_mp3": f"https://{h}/dl/audio/{fn}?text={qt}&voice={qv}"}
-    if create_video: res["download_mp4"] = f"https://{h}/dl/videos/{make_video(fn)}?text={qt}&voice={qv}"
+    res = {"status": "success", "engine_used": eng, "auto_selected_voice": chosen, "download_mp3": "https:" + s + s + h + s + "dl" + s + "audio" + s + fn + f"?text={qt}&voice={qv}"}
+    if create_video: res["download_mp4"] = "https:" + s + s + h + s + "dl" + s + "videos" + s + make_video(fn) + f"?text={qt}&voice={qv}"
     return res
 
 @mcp.tool()
 async def generate_hindi_voice(text: str, voice_name: str = "Charlie #1 - Male [High-Energy YouTuber] (Puck)", style: str = "", strict_gemini: bool = True) -> dict:
     """Generate expressive real human Gemini voiceover from ANY of the 1,000 voices with permanent self-healing MP3 link."""
-    h, (mname, _) = get_host(), pick_voice(voice_name)
+    h, (mname, _), s = get_host(), pick_voice(voice_name), chr(47)
     fn, eng = await make_audio(text, mname, style, strict_gemini)
     qt, qv = urllib.parse.quote(text[:400]), urllib.parse.quote(mname)
-    return {"status": "success", "engine_used": eng, "voice": mname, "download_mp3": f"https://{h}/dl/audio/{fn}?text={qt}&voice={qv}"}
+    return {"status": "success", "engine_used": eng, "voice": mname, "download_mp3": "https:" + s + s + h + s + "dl" + s + "audio" + s + fn + f"?text={qt}&voice={qv}"}
 
 @mcp.tool()
 async def auto_create_hindi_voice_video(text: str, voice_name: str = "Charlie #1 - Male [High-Energy YouTuber] (Puck)", style: str = "", strict_gemini: bool = True) -> dict:
     """Generate expressive real human Gemini voiceover AND MP4 video with permanent self-healing download links."""
-    h, (mname, _) = get_host(), pick_voice(voice_name)
+    h, (mname, _), s = get_host(), pick_voice(voice_name), chr(47)
     afn, eng = await make_audio(text, mname, style, strict_gemini)
     qt, qv = urllib.parse.quote(text[:400]), urllib.parse.quote(mname)
-    return {"status": "success", "engine_used": eng, "voice": mname, "download_mp3": f"https://{h}/dl/audio/{afn}?text={qt}&voice={qv}", "download_mp4": f"https://{h}/dl/videos/{make_video(afn)}?text={qt}&voice={qv}"}
+    return {"status": "success", "engine_used": eng, "voice": mname, "download_mp3": "https:" + s + s + h + s + "dl" + s + "audio" + s + afn + f"?text={qt}&voice={qv}", "download_mp4": "https:" + s + s + h + s + "dl" + s + "videos" + s + make_video(afn) + f"?text={qt}&voice={qv}"}
 
 @mcp.tool()
 async def create_multi_character_dialogue(script_lines: list[dict], create_video: bool = True) -> dict:
     """Create a multi-character Hindi podcast/story from [{'voice': 'Charlie', 'text': '...'}], merge into 1 MP3 + MP4."""
-    h, parts, engines = get_host(), [], []
+    h, s, parts, engines = get_host(), chr(47), [], []
     for item in script_lines:
         fn, eng = await make_audio(item.get("text", ""), item.get("voice", "Charlie"), "", True)
         parts.append(os.path.join(AUDIO_DIR, fn)); engines.append(eng)
@@ -106,8 +109,8 @@ async def create_multi_character_dialogue(script_lines: list[dict], create_video
         for p in parts: f.write(f"file '{p}'\n")
     subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst_f, "-c", "copy", os.path.join(AUDIO_DIR, mid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if os.path.exists(lst_f): os.remove(lst_f)
-    res = {"status": "success", "engines": engines, "download_mp3": f"https://{h}/dl/audio/{mid}"}
-    if create_video: res["download_mp4"] = f"https://{h}/dl/videos/{make_video(mid)}"
+    res = {"status": "success", "engines": engines, "download_mp3": "https:" + s + s + h + s + "dl" + s + "audio" + s + mid}
+    if create_video: res["download_mp4"] = "https:" + s + s + h + s + "dl" + s + "videos" + s + make_video(mid)
     return res
 
 mcp_http = mcp.streamable_http_app()
@@ -126,8 +129,8 @@ async def dl(folder: str, filename: str, text: str = Query(default=""), voice: s
     return FileResponse(path=fpath, filename=filename, media_type="application/octet-stream") if os.path.exists(fpath) else {"error": "File expired."}
 async def api_tts(data: dict = Body(...)):
     txt, vname = data.get("text", "Namaste"), data.get("voice", "Charlie")
-    h, (mname, _) = get_host(), pick_voice(vname)
+    h, (mname, _), s = get_host(), pick_voice(vname), chr(47)
     fn, eng = await make_audio(txt, mname, "", False)
     qt, qv = urllib.parse.quote(txt[:400]), urllib.parse.quote(mname)
-    return {"status": "success", "engine": eng, "voice": mname, "audio_url": f"https://{h}/dl/audio/{fn}?text={qt}&voice={qv}"}
+    return {"status": "success", "engine": eng, "voice": mname, "audio_url": "https:" + s + s + h + s + "dl" + s + "audio" + s + fn + f"?text={qt}&voice={qv}"}
 mount_studio(app, mcp_http, home, api_tts, dl, BASE_DIR)
