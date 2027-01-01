@@ -1,38 +1,20 @@
-import os, uuid, asyncio, base64, wave, contextlib, subprocess, urllib.request, urllib.error, json, edge_tts
-from fastapi import FastAPI, Body
+import os, uuid, random, asyncio, base64, wave, contextlib, subprocess, urllib.request, urllib.error, urllib.parse, json, edge_tts
+from fastapi import FastAPI, Body, Query
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from voices_db import VOICES, pick_voice, mount_studio
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 AUDIO_DIR, VIDEO_DIR = os.path.join(BASE_DIR, "media", "audio"), os.path.join(BASE_DIR, "media", "videos")
 os.makedirs(AUDIO_DIR, exist_ok=True); os.makedirs(VIDEO_DIR, exist_ok=True)
-mcp = FastMCP("GeminiHindiStudio", stateless_http=True, transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
-
-VOICES = {
-    "Charlie - High-Energy Youthful Male (Puck)": {"gemini": "Puck", "acting": "high-energy, enthusiastic, lively, expressive young Indian YouTuber tone with natural pauses", "edge": "hi-IN-MadhurNeural"},
-    "Adam - Deep Heavy Bass Male (Fenrir)": {"gemini": "Fenrir", "acting": "deep, powerful, dramatic, inspiring cinematic trailer voice with strong emotion", "edge": "en-IN-PrabhatNeural"},
-    "James - Mature Warm Storyteller Male (Charon)": {"gemini": "Charon", "acting": "deep, warm, soulful, emotional storyteller voice with natural human breath", "edge": "hi-IN-MadhurNeural"},
-    "Liam - Crisp News & Explainer Male (Orus)": {"gemini": "Orus", "acting": "clear, confident, engaging, conversational presenter voice", "edge": "hi-IN-MadhurNeural"},
-    "Rachel - Sweet & Lively Hindi Female (Kore)": {"gemini": "Kore", "acting": "warm, expressive, lively, natural Indian female voice with genuine emotion", "edge": "hi-IN-SwaraNeural"},
-    "Bella - Warm Emotional Storyteller Female (Aoede)": {"gemini": "Aoede", "acting": "soulful, heartfelt, expressive storyteller female voice", "edge": "hi-IN-SwaraNeural"},
-    "Domi - Energetic Reel & Shorts Female (Leda)": {"gemini": "Leda", "acting": "super energetic, upbeat, exciting young female creator tone", "edge": "hi-IN-SwaraNeural"},
-    "Elli - Soft & Caring Female (Zephyr)": {"gemini": "Zephyr", "acting": "gentle, warm, caring, natural human voice", "edge": "en-IN-NeerjaNeural"},
-}
-
-def pick_voice(name: str):
-    if name in VOICES: return name, VOICES[name]
-    q = name.lower().strip()
-    for k, v in VOICES.items():
-        if q and q.split()[0] in k.lower(): return k, v
-    return "Charlie - High-Energy Youthful Male (Puck)", VOICES["Charlie - High-Energy Youthful Male (Puck)"]
+mcp = FastMCP("Gemini1000VoiceStudio", stateless_http=True, transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
 
 def get_host() -> str:
-    d = "one-hindi-voice-studio1-hindi-voice" + "." + "onrender.com"
+    d = "https://onrender.com"
     r = os.environ.get("RENDER_EXTERNAL_HOSTNAME", d).strip().replace("https://", "").replace("http://", "").rstrip("/")
-    return r if r else d
+    return r or d
 
 def pcm_to_mp3(pcm: bytes, out_mp3: str):
     wav_f = out_mp3 + ".wav"
@@ -44,10 +26,9 @@ def pcm_to_mp3(pcm: bytes, out_mp3: str):
 def call_gemini(url: str, payload: dict, key: str) -> bytes:
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", "x-goog-api-key": key})
     with urllib.request.urlopen(req, timeout=45) as resp:
-        d = json.loads(resp.read().decode("utf-8"))
-        return base64.b64decode(d["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+        return base64.b64decode(json.loads(resp.read().decode("utf-8"))["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
 
-async def make_audio(text: str, vname: str, style: str = "", strict: bool = True):
+async def make_audio(text: str, vname: str, style: str = "", strict: bool = False):
     mname, v = pick_voice(vname)
     fid = uuid.uuid4().hex[:8]
     out_mp3 = os.path.join(AUDIO_DIR, f"v_{fid}.mp3")
@@ -55,32 +36,22 @@ async def make_audio(text: str, vname: str, style: str = "", strict: bool = True
     act = style if style else v["acting"]
     err = "none"
     if key:
-        s = chr(47)
-        g_host = "generativelanguage" + "." + "googleapis.com"
-        g_path = s + "v1beta" + s + "models" + s + "gemini-2.5-flash-preview-tts:generateContent"
-        url = "https:" + s + s + g_host + g_path + "?key=" + key
-        prompt = f"Perform this Hindi/Hinglish script like a real human voice actor with {act}. Put real life, emotion, and energy into every word:\n\n{text}"
-        payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": v["gemini"]}}}}}
+        url = "https://googleapis.com" + key
+        payload = {"contents": [{"parts": [{"text": f"Perform this Hindi/Hinglish script like a real human voice actor with {act}. Put real life, emotion, and energy into every word:\n\n{text}"}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": v["gemini"]}}}}}
         for attempt in range(3):
             try:
                 pcm = await asyncio.to_thread(call_gemini, url, payload, key)
                 pcm_to_mp3(pcm, out_mp3)
-                if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 1000:
-                    return f"v_{fid}.mp3", f"Gemini 2.5 Native Human Engine ({v['gemini']})"
+                if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 1000: return f"v_{fid}.mp3", f"Gemini 2.5 Native Human Engine ({v['gemini']})"
             except urllib.error.HTTPError as he:
-                err = f"HTTP {he.code}: {he.read().decode('utf-8', errors='ignore')[:150]}"
-                if he.code in (429, 500, 503) and attempt < 2:
-                    await asyncio.sleep(5 * (attempt + 1)); continue
+                err = f"HTTP {he.code}"
+                if he.code in (429, 500, 503) and attempt < 2: await asyncio.sleep(5 * (attempt + 1)); continue
                 break
             except Exception as e:
-                err = str(e)[:150]
-                if attempt < 2:
-                    await asyncio.sleep(3); continue
+                err = str(e)[:120]
+                if attempt < 2: await asyncio.sleep(3); continue
                 break
-    else:
-        err = "GEMINI_API_KEY missing in Render Environment"
-    if strict:
-        raise RuntimeError(f"Gemini Engine stopped (strict mode prevented voice switching). Reason: {err}")
+    if strict: raise RuntimeError(f"Gemini Engine stopped: {err}")
     await edge_tts.Communicate(text, v["edge"], rate="+4%", pitch="+0Hz").save(out_mp3)
     return f"v_{fid}.mp3", "Edge Backup Engine"
 
@@ -90,49 +61,73 @@ def make_video(afn: str) -> str:
     return vid
 
 @mcp.tool()
-def list_studio_voices() -> list[str]:
-    """List the 8 pure Gemini Studio Native Human Voices: Charlie (Puck), Adam (Fenrir), James (Charon), Liam (Orus), Rachel (Kore), Bella (Aoede), Domi (Leda), Elli (Zephyr)."""
-    return list(VOICES.keys())
+def search_1000_voices(query: str = "", category: str = "all", limit: int = 100) -> dict:
+    """Browse all 1,000 expressive Gemini Native Human Voices (350 Male, 350 Female, 150 Boy Kid, 150 Girl Kid)."""
+    matches = [k for k, v in VOICES.items() if (category.lower() == "all" or category.lower() in v["cat"].lower()) and (not query or query.lower() in k.lower())]
+    return {"total_studio_voices": 1000, "matching_count": len(matches), "voices": matches[:limit]}
 
 @mcp.tool()
-async def generate_hindi_voice(text: str, voice_name: str = "Charlie - High-Energy Youthful Male (Puck)", style: str = "", strict_gemini: bool = True) -> dict:
-    """Generate expressive real human Gemini Studio voiceover with auto-retry and strict engine lock."""
-    h, (mname, _), s = get_host(), pick_voice(voice_name), chr(47)
+async def auto_cast_and_generate_voice(text: str, category: str = "Male", mood: str = "High-Energy YouTuber", create_video: bool = True) -> dict:
+    """Auto-picks best matching voice from 1,000 voices and returns permanent self-healing MP3 + MP4 links."""
+    cands = [k for k, v in VOICES.items() if category.lower() in v["cat"].lower() and mood.lower() in k.lower()] or [k for k, v in VOICES.items() if category.lower() in v["cat"].lower()]
+    chosen = random.choice(cands) if cands else "Charlie #1 - Male [High-Energy YouTuber] (Puck)"
+    h = get_host()
+    fn, eng = await make_audio(text, chosen, "", True)
+    qt, qv = urllib.parse.quote(text[:400]), urllib.parse.quote(chosen)
+    res = {"status": "success", "engine_used": eng, "auto_selected_voice": chosen, "download_mp3": f"https://{h}/dl/audio/{fn}?text={qt}&voice={qv}"}
+    if create_video: res["download_mp4"] = f"https://{h}/dl/videos/{make_video(fn)}?text={qt}&voice={qv}"
+    return res
+
+@mcp.tool()
+async def generate_hindi_voice(text: str, voice_name: str = "Charlie #1 - Male [High-Energy YouTuber] (Puck)", style: str = "", strict_gemini: bool = True) -> dict:
+    """Generate expressive real human Gemini voiceover from ANY of the 1,000 voices with permanent self-healing MP3 link."""
+    h, (mname, _) = get_host(), pick_voice(voice_name)
     fn, eng = await make_audio(text, mname, style, strict_gemini)
-    return {"status": "success", "engine_used": eng, "voice": mname, "download_mp3": "https:" + s + s + h + s + "dl" + s + "audio" + s + fn}
+    qt, qv = urllib.parse.quote(text[:400]), urllib.parse.quote(mname)
+    return {"status": "success", "engine_used": eng, "voice": mname, "download_mp3": f"https://{h}/dl/audio/{fn}?text={qt}&voice={qv}"}
 
 @mcp.tool()
-async def auto_create_hindi_voice_video(text: str, voice_name: str = "Charlie - High-Energy Youthful Male (Puck)", style: str = "", strict_gemini: bool = True) -> dict:
-    """Generate expressive real human Gemini Studio voiceover AND create an MP4 video with strict engine lock."""
-    h, (mname, _), s = get_host(), pick_voice(voice_name), chr(47)
+async def auto_create_hindi_voice_video(text: str, voice_name: str = "Charlie #1 - Male [High-Energy YouTuber] (Puck)", style: str = "", strict_gemini: bool = True) -> dict:
+    """Generate expressive real human Gemini voiceover AND MP4 video with permanent self-healing download links."""
+    h, (mname, _) = get_host(), pick_voice(voice_name)
     afn, eng = await make_audio(text, mname, style, strict_gemini)
-    vfn = make_video(afn)
-    return {"status": "success", "engine_used": eng, "voice": mname, "download_mp3": "https:" + s + s + h + s + "dl" + s + "audio" + s + afn, "download_mp4": "https:" + s + s + h + s + "dl" + s + "videos" + s + vfn}
+    qt, qv = urllib.parse.quote(text[:400]), urllib.parse.quote(mname)
+    return {"status": "success", "engine_used": eng, "voice": mname, "download_mp3": f"https://{h}/dl/audio/{afn}?text={qt}&voice={qv}", "download_mp4": f"https://{h}/dl/videos/{make_video(afn)}?text={qt}&voice={qv}"}
+
+@mcp.tool()
+async def create_multi_character_dialogue(script_lines: list[dict], create_video: bool = True) -> dict:
+    """Create a multi-character Hindi podcast/story from [{'voice': 'Charlie', 'text': '...'}], merge into 1 MP3 + MP4."""
+    h, parts, engines = get_host(), [], []
+    for item in script_lines:
+        fn, eng = await make_audio(item.get("text", ""), item.get("voice", "Charlie"), "", True)
+        parts.append(os.path.join(AUDIO_DIR, fn)); engines.append(eng)
+    mid, lst_f = f"mix_{uuid.uuid4().hex[:8]}.mp3", os.path.join(AUDIO_DIR, f"lst_{uuid.uuid4().hex[:8]}.txt")
+    with open(lst_f, "w", encoding="utf-8") as f:
+        for p in parts: f.write(f"file '{p}'\n")
+    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst_f, "-c", "copy", os.path.join(AUDIO_DIR, mid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if os.path.exists(lst_f): os.remove(lst_f)
+    res = {"status": "success", "engines": engines, "download_mp3": f"https://{h}/dl/audio/{mid}"}
+    if create_video: res["download_mp4"] = f"https://{h}/dl/videos/{make_video(mid)}"
+    return res
 
 mcp_http = mcp.streamable_http_app()
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
     async with mcp.session_manager.run(): yield
 
-app = FastAPI(title="Gemini Expressive Hindi Voice Studio", lifespan=lifespan)
+app = FastAPI(title="Gemini 1000 Native Human Voice & Video Studio", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["Mcp-Session-Id"])
-
-def home():
-    return {"status": "LIVE - WEB APP + MCP STUDIO v6", "gemini_engine_active": bool(os.environ.get("GEMINI_API_KEY", "").strip()), "voices": list(VOICES.keys())}
-
-def dl(folder: str, filename: str):
-    return FileResponse(path=os.path.join(BASE_DIR, "media", folder, filename), filename=filename, media_type="application/octet-stream")
-
+def home(): return {"status": "LIVE - 1000 GEMINI VOICES + MULTI-DIALOGUE + SELF-HEALING v10", "gemini_engine_active": bool(os.environ.get("GEMINI_API_KEY", "").strip()), "total_voices": len(VOICES)}
+async def dl(folder: str, filename: str, text: str = Query(default=""), voice: str = Query(default="Charlie")):
+    fpath = os.path.join(BASE_DIR, "media", folder, filename)
+    if not os.path.exists(fpath) and text:
+        afn, _ = await make_audio(text, voice, "", False)
+        fpath = os.path.join(AUDIO_DIR, afn) if folder == "audio" else os.path.join(VIDEO_DIR, make_video(afn))
+    return FileResponse(path=fpath, filename=filename, media_type="application/octet-stream") if os.path.exists(fpath) else {"error": "File expired."}
 async def api_tts(data: dict = Body(...)):
-    txt = data.get("text", "Namaste")
-    vname = data.get("voice", "Charlie")
-    h, (mname, _), s = get_host(), pick_voice(vname), chr(47)
+    txt, vname = data.get("text", "Namaste"), data.get("voice", "Charlie")
+    h, (mname, _) = get_host(), pick_voice(vname)
     fn, eng = await make_audio(txt, mname, "", False)
-    return {"status": "success", "engine": eng, "voice": mname, "audio_url": "https:" + s + s + h + s + "media" + s + "audio" + s + fn}
-
-s = chr(47)
-app.add_api_route(s, home, methods=["GET"])
-app.add_api_route(s + "api" + s + "tts", api_tts, methods=["POST"])
-app.add_api_route(s + "dl" + s + "{folder}" + s + "{filename}", dl, methods=["GET"])
-app.mount(s + "media", StaticFiles(directory=os.path.join(BASE_DIR, "media")), name="media")
-app.mount(s, mcp_http)
+    qt, qv = urllib.parse.quote(txt[:400]), urllib.parse.quote(mname)
+    return {"status": "success", "engine": eng, "voice": mname, "audio_url": f"https://{h}/dl/audio/{fn}?text={qt}&voice={qv}"}
+mount_studio(app, mcp_http, home, api_tts, dl, BASE_DIR)
